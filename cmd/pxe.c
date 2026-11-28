@@ -1710,6 +1710,9 @@ static int do_sysboot(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[])
 	if (prompt)
 		cfg->prompt = 1;
 
+	if (env_get("pxe_noprompt"))	/* extended-px6: SD boot without menu */
+		cfg->prompt = 0;
+
 	handle_pxe_menu(cmdtp, cfg);
 
 	destroy_pxe_menu(cfg);

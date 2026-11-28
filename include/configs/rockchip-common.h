@@ -160,7 +160,23 @@
 		"setenv devtype spinor; setenv devnum 1;" \
 	"else" \
 		"setenv devtype ramdisk; setenv devnum 0;" \
-	"fi; \0"
+	"fi; \0" \
+	"sd_boot=" \
+	"if mmc dev 1; then " \
+		"setenv emmc_devtype ${devtype}; setenv emmc_devnum ${devnum}; " \
+		"echo sd_first: SD found, scanning; " \
+		"setenv pxe_noprompt 1; " \
+		"setenv ramdisk_addr_r 0x0c000000; " \
+		"setenv initrd_high 0xffffffffffffffff; setenv fdt_high 0xffffffffffffffff; " \
+		"setenv devnum 1; run mmc_boot; " \
+		"setenv pxe_noprompt; " \
+		"echo sd_first: no boot from SD, back to eMMC; " \
+		"setenv ramdisk_addr_r 0x0a200000; setenv initrd_high; setenv fdt_high; " \
+		"setenv devtype ${emmc_devtype}; setenv devnum ${emmc_devnum}; " \
+		"mmc dev ${devnum}; " \
+	"else " \
+		"echo sd_first: no SD card; " \
+	"fi;\0"
 
 #if defined(CONFIG_AVB_VBMETA_PUBLIC_KEY_VALIDATE)
 #define RKIMG_BOOTCOMMAND			\
@@ -170,6 +186,7 @@
 	"boot_fit;"
 #else
 #define RKIMG_BOOTCOMMAND			\
+	"sd_first;"				\
 	"boot_android ${devtype} ${devnum};"	\
 	"boot_fit;"				\
 	"bootrkp;"				\
