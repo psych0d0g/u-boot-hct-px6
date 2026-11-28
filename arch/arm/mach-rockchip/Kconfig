@@ -325,6 +325,16 @@ config TPL_STACK
 
 endif
 
+config EXTENDED_PX6_RAMLOG
+	bool "extended-px6: copy the U-Boot console into the ramoops console zone"
+	default n
+	help
+	  Every character written by putc() is also stored in the ramoops
+	  console zone at 0x140000 (persistent_ram_buffer format, DBGC).
+	  Without a debug UART the log of a boot is then visible in the next
+	  Linux as /sys/fs/pstore/console-ramoops-0, unless that kernel
+	  overwrites the zone itself (earlycon=ramlog).
+
 config ROCKCHIP_RK3399
 	bool "Support Rockchip RK3399"
 	select ARM64

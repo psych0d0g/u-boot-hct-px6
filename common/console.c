@@ -6,6 +6,7 @@
  */
 
 #include <common.h>
+#include <asm/cache.h>
 #include <console.h>
 #include <debug_uart.h>
 #include <dm.h>
@@ -512,8 +513,40 @@ static inline void pre_console_putc(const char c) {}
 static inline void print_pre_console_buffer(int flushpoint) {}
 #endif
 
+#ifdef CONFIG_EXTENDED_PX6_RAMLOG
+#define HCT_RAMLOG_BASE		0x140000UL
+#define HCT_RAMLOG_MAX		(0x40000UL - 12)
+#define HCT_RAMLOG_MAGIC	0x52414d4cUL
+
+static void hct_ramlog(const char *s, unsigned long n)
+{
+	u32 *h = (u32 *)HCT_RAMLOG_BASE;
+	u8 *d = (u8 *)(HCT_RAMLOG_BASE + 12);
+	unsigned long pos, start;
+
+	if (gd->hct_reserved != HCT_RAMLOG_MAGIC) {	/* first call in this boot */
+		h[0] = 0x43474244;	/* DBGC */
+		h[1] = 0;
+		h[2] = 0;
+		gd->hct_reserved = HCT_RAMLOG_MAGIC;
+	}
+	pos = start = h[2];
+	while (n-- && pos < HCT_RAMLOG_MAX)
+		d[pos++] = *s++;
+	h[1] = pos;
+	h[2] = pos;
+	flush_dcache_range(HCT_RAMLOG_BASE & ~63UL, (HCT_RAMLOG_BASE + 64) & ~63UL);
+	flush_dcache_range((unsigned long)(d + start) & ~63UL,
+			   ((unsigned long)(d + pos) + 63) & ~63UL);
+}
+#endif
+
 void putc(const char c)
 {
+#ifdef CONFIG_EXTENDED_PX6_RAMLOG
+	if (gd)
+		hct_ramlog(&c, 1);
+#endif
 	if (!gd || gd->flags & GD_FLG_DISABLE_CONSOLE)
 		return;
 
