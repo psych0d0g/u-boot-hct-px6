@@ -1,0 +1,113 @@
+diff -urN a/arch/arm/mach-rockchip/sdram.c b/arch/arm/mach-rockchip/sdram.c
+--- a/arch/arm/mach-rockchip/sdram.c
++++ b/arch/arm/mach-rockchip/sdram.c
+@@ -195,7 +195,7 @@
+ 
+ ulong board_get_usable_ram_top(ulong total_size)
+ {
+-	unsigned long top = CONFIG_SYS_SDRAM_BASE + SDRAM_MAX_SIZE;
++	unsigned long top = 0xf7000000UL;	/* kexec test: stay below the LPI tables of the previous kernel */
+ 
+ 	return (gd->ram_top > top) ? top : gd->ram_top;
+ }
+diff -urN a/common/console.c b/common/console.c
+--- a/common/console.c
++++ b/common/console.c
+@@ -7,6 +7,7 @@
+ 
+ #include <common.h>
+ #include <asm/cache.h>
++#include <asm/cache.h>
+ #include <console.h>
+ #include <debug_uart.h>
+ #include <dm.h>
+@@ -541,8 +542,47 @@
+ }
+ #endif
+ 
++#define HCT_RAMLOG_BASE		0x140000UL
++#define HCT_RAMLOG_MAX		(0x40000UL - 12)
++
++void hct_ramlog(const char *s, unsigned long n)
++{
++	u32 *h = (u32 *)HCT_RAMLOG_BASE;
++	u8 *d = (u8 *)(HCT_RAMLOG_BASE + 12);
++	unsigned long pos, start;
++
++	if (h[0] != 0x43474244 || h[2] > HCT_RAMLOG_MAX) {	/* otherwise the trampoline has set up the zone */
++		h[0] = 0x43474244;	/* DBGC */
++		h[1] = 0;
++		h[2] = 0;
++	}
++	pos = start = h[2];
++	while (n-- && pos < HCT_RAMLOG_MAX)
++		d[pos++] = *s++;
++	h[1] = pos;
++	h[2] = pos;
++	flush_dcache_range(HCT_RAMLOG_BASE & ~63UL, (HCT_RAMLOG_BASE + 64) & ~63UL);
++	flush_dcache_range((unsigned long)(d + start) & ~63UL,
++			   ((unsigned long)(d + pos) + 63) & ~63UL);
++}
++
++/* marker: character + address in hex, without printf */
++void hct_ramlog_hex(char tag, unsigned long v)
++{
++	char b[20];
++	int i;
++
++	b[0] = tag;
++	for (i = 0; i < 8; i++)
++		b[1 + i] = "0123456789abcdef"[(v >> (28 - 4 * i)) & 0xf];
++	b[9] = ' ';
++	hct_ramlog(b, 10);
++}
++
+ void putc(const char c)
+ {
++	if (gd)		/* also with the console disabled (Rockchip disables it without ATAGs) */
++		hct_ramlog(&c, 1);
+ #ifdef CONFIG_EXTENDED_PX6_RAMLOG
+ 	if (gd)
+ 		hct_ramlog(&c, 1);
+diff -urN a/drivers/video/drm/rockchip_display.c b/drivers/video/drm/rockchip_display.c
+--- a/drivers/video/drm/rockchip_display.c
++++ b/drivers/video/drm/rockchip_display.c
+@@ -1403,6 +1403,9 @@
+ 	struct display_state *s;
+ 	int ret = 0;
+ 
++	printf("kexec-test: logo skipped\n");
++	return 0;
++
+ 	list_for_each_entry(s, &rockchip_display_list, head) {
+ 		s->logo.mode = s->logo_mode;
+ 		if (load_bmp_logo(&s->logo, s->ulogo_name))
+diff -urN a/include/configs/rockchip-common.h b/include/configs/rockchip-common.h
+--- a/include/configs/rockchip-common.h
++++ b/include/configs/rockchip-common.h
+@@ -186,7 +186,9 @@
+ 	"boot_fit;"
+ #else
+ #define RKIMG_BOOTCOMMAND			\
++	"echo kexec-test: start; mmc list; part list mmc 1; "	\
+ 	"sd_first;"				\
++	"echo kexec-test: sd_first returned, reset; reset;"	\
+ 	"boot_android ${devtype} ${devnum};"	\
+ 	"boot_fit;"				\
+ 	"bootrkp;"				\
+diff -urN a/lib/initcall.c b/lib/initcall.c
+--- a/lib/initcall.c
++++ b/lib/initcall.c
+@@ -42,6 +42,12 @@
+ 			debug(" (relocated to %p)\n", (char *)*init_fnc_ptr);
+ 		else
+ 			debug("\n");
++		{
++			extern void hct_ramlog_hex(char tag, unsigned long v);
++
++			hct_ramlog_hex(gd->flags & GD_FLG_RELOC ? 'r' : 'f',
++				       (unsigned long)*init_fnc_ptr - reloc_ofs);
++		}
+ 		call_get_ticks(&start);
+ 		ret = (*init_fnc_ptr)();
+ 		call_get_ticks(&end);
