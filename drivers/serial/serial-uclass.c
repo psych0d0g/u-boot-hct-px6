@@ -16,6 +16,7 @@
 #include <dm/lists.h>
 #include <dm/device-internal.h>
 #include <dm/of_access.h>
+#include <dm/uclass-internal.h>
 
 DECLARE_GLOBAL_DATA_PTR;
 
@@ -28,7 +29,95 @@ static const unsigned long baudrate_table[] = CONFIG_SYS_BAUDRATE_TABLE;
 #error "Serial is required before relocation - define CONFIG_$(SPL_)SYS_MALLOC_F_LEN to make this work"
 #endif
 
-#ifndef CONFIG_DEBUG_UART_ALWAYS
+#if defined(CONFIG_OF_LIVE)
+/*
+ * Hide and present pinctrl prop int live device tree
+ */
+static void serial_console_hide_prop(char **p1, char **p2)
+{
+	struct udevice *dev;
+
+	if (!of_live_active())
+		return;
+
+	for (uclass_find_first_device(UCLASS_SERIAL, &dev);
+	     dev;
+	     uclass_find_next_device(&dev)) {
+		if (dev_read_bool(dev, "u-boot,dm-pre-reloc") ||
+		    dev_read_bool(dev, "u-boot,dm-spl"))
+			continue;
+
+		if (gd->cur_serial_dev->req_seq == dev->req_seq) {
+			*p1 = (char *)dev_hide_prop(dev, "pinctrl-names");
+			*p2 = (char *)dev_hide_prop(dev, "pinctrl-0");
+		}
+	}
+}
+
+static void serial_console_present_prop(char *p1, char *p2)
+{
+	struct udevice *dev;
+
+	if (!of_live_active() || !p1 || !p2)
+		return;
+
+	for (uclass_find_first_device(UCLASS_SERIAL, &dev);
+	     dev;
+	     uclass_find_next_device(&dev)) {
+		if (dev_read_bool(dev, "u-boot,dm-pre-reloc") ||
+		    dev_read_bool(dev, "u-boot,dm-spl"))
+			continue;
+
+		if (gd->cur_serial_dev->req_seq == dev->req_seq) {
+			dev_present_prop(dev, p1);
+			dev_present_prop(dev, p2);
+		}
+	}
+}
+#else
+static inline void serial_console_hide_prop(char **p1, char **p2) {}
+static inline void serial_console_present_prop(char *p1, char *p2) {}
+#endif
+
+/* HCT: look up the MCU UART (alias serial0) and keep it in gd */
+void serial_find_mcu(void)
+{
+	const void *blob = gd->fdt_blob;
+	struct udevice *dev;
+	char *p1 = NULL, *p2 = NULL;
+	int id = 0;
+
+	if (CONFIG_IS_ENABLED(OF_CONTROL) && blob) {
+		if (of_live_active()) {
+			struct device_node *np = of_alias_get_dev("serial", id);
+
+			if (!np)
+				printf("Can't find alias serial%d\n", id);
+			serial_console_hide_prop(&p1, &p2);
+			if (np) {
+				if (!uclass_get_device_by_ofnode(UCLASS_SERIAL,
+						np_to_ofnode(np), &dev)) {
+					serial_console_present_prop(p1, p2);
+					gd->mcu_serial_dev = dev;
+					return;
+				}
+				if (!lists_bind_fdt(gd->dm_root, np_to_ofnode(np),
+						    &dev)) {
+					serial_console_hide_prop(&p1, &p2);
+					if (!device_probe(dev)) {
+						serial_console_present_prop(p1, p2);
+						gd->mcu_serial_dev = dev;
+						return;
+					}
+				}
+			}
+		} else {
+			return;
+		}
+	}
+	printf("mcu serial no found\n");
+}
+
 static int serial_check_stdout(const void *blob, struct udevice **devp)
 {
 	int node;
@@ -56,6 +145,23 @@ static int serial_check_stdout(const void *blob, struct udevice **devp)
 	}
 	if (node < 0)
 		node = fdt_path_offset(blob, "console");
+
+	if (gd && gd->serial.using_pre_serial) {
+		const char *serial_path;
+		char serial[12];
+
+		snprintf(serial, 12, "serial%d", gd->serial.id);
+		serial_path = fdt_get_alias(blob, serial);
+		if (serial_path) {
+			debug("Find alias %s, path: %s\n", serial, serial_path);
+			node = fdt_path_offset(blob, serial_path);
+			if (node < 0)
+				printf("Can't find %s by path\n", serial);
+		} else {
+			printf("Can't find alias %s\n", serial);
+		}
+	}
+
 	if (!uclass_get_device_by_of_offset(UCLASS_SERIAL, node, devp))
 		return 0;
 
@@ -76,6 +182,7 @@ static void serial_find_console_or_panic(void)
 {
 	const void *blob = gd->fdt_blob;
 	struct udevice *dev;
+	char *p1 = NULL, *p2 = NULL;
 
 	if (CONFIG_IS_ENABLED(OF_PLATDATA)) {
 		uclass_first_device(UCLASS_SERIAL, &dev);
@@ -88,10 +195,26 @@ static void serial_find_console_or_panic(void)
 		if (of_live_active()) {
 			struct device_node *np = of_get_stdout();
 
+			serial_console_hide_prop(&p1, &p2);
 			if (np && !uclass_get_device_by_ofnode(UCLASS_SERIAL,
 					np_to_ofnode(np), &dev)) {
+				serial_console_present_prop(p1, p2);
 				gd->cur_serial_dev = dev;
 				return;
+			}
+
+			/*
+			 * If the console is not marked to be bound, bind it
+			 * anyway.
+			 */
+			if (!lists_bind_fdt(gd->dm_root, np_to_ofnode(np),
+					    &dev)) {
+				serial_console_hide_prop(&p1, &p2);
+				if (!device_probe(dev)) {
+					serial_console_present_prop(p1, p2);
+					gd->cur_serial_dev = dev;
+					return;
+				}
 			}
 		} else {
 			if (!serial_check_stdout(blob, &dev)) {
@@ -136,9 +259,6 @@ int serial_init(void)
 
 	return 0;
 }
-#else
-int serial_init(void) { return 0; }
-#endif
 
 /* Called after relocation */
 void serial_initialize(void)
@@ -432,6 +552,41 @@ static int on_baudrate(const char *name, const char *value, enum env_op op,
 U_BOOT_ENV_CALLBACK(baudrate, on_baudrate);
 
 #if CONFIG_IS_ENABLED(SERIAL_PRESENT)
+void serial_mcu_putc(char ch)
+{
+	serial_dev_putc(gd->mcu_serial_dev, ch);
+}
+
+void serial_mcu_puts(const char *str)
+{
+	serial_dev_puts(gd->mcu_serial_dev, str);
+}
+
+int serial_mcu_getc(void)
+{
+	return serial_dev_getc(gd->mcu_serial_dev);
+}
+
+int serial_mcu_tstc(void)
+{
+	return serial_dev_tstc(gd->mcu_serial_dev);
+}
+
+void serial_mcu_setbrg(int baudrate)
+{
+	serial_dev_setbrg(gd->mcu_serial_dev, baudrate);
+}
+
+void serial_mcu_clear(void)
+{
+	serial_dev_clear(gd->mcu_serial_dev);
+}
+
+struct udevice *serial_mcu_get_dev(void)
+{
+	return gd->mcu_serial_dev;
+}
+
 static int serial_post_probe(struct udevice *dev)
 {
 	struct dm_serial_ops *ops = serial_get_ops(dev);
@@ -440,6 +595,7 @@ static int serial_post_probe(struct udevice *dev)
 	struct stdio_dev sdev;
 #endif
 	int ret;
+	int baudrate;
 
 #if defined(CONFIG_NEEDS_MANUAL_RELOC)
 	if (ops->setbrg)
@@ -457,9 +613,23 @@ static int serial_post_probe(struct udevice *dev)
 		ops->loop += gd->reloc_off
 #endif
 #endif
+	/* HCT: fixed baud rates for MCU UARTs of other SoCs */
+	if (!strcmp(dev->name, "serial@fdd50000")) {
+		printf("--mtc %s %d\n", dev->name, 115200);
+		baudrate = 115200;
+	} else if (!strcmp(dev->name, "serial@ff158000")) {
+		printf("--mtc %s %s %d\n", __func__, dev->name, 115200);
+		baudrate = 115200;
+	} else if (!strcmp(dev->name, "serial@ff030000")) {
+		printf("--mtc %s %s %d\n", __func__, dev->name, 115200);
+		baudrate = 27648;
+	} else {
+		baudrate = gd->baudrate;
+	}
+
 	/* Set the baud rate */
 	if (ops->setbrg) {
-		ret = ops->setbrg(dev, gd->baudrate);
+		ret = ops->setbrg(dev, baudrate);
 		if (ret)
 			return ret;
 	}

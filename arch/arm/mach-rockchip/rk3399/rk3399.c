@@ -121,6 +121,10 @@ int arch_cpu_init(void)
 }
 #endif
 
+void hct_board_debug_init(void)
+{
+}
+
 void board_debug_uart_init(void)
 {
 #define GRF_BASE	0xff770000

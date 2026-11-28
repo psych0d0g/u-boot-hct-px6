@@ -168,7 +168,7 @@ static const char *android_boot_mode_str(enum android_boot_mode mode)
 	return NULL;
 }
 
-static int android_bootloader_boot_bootloader(void)
+static int __maybe_unused android_bootloader_boot_bootloader(void)
 {
 	const char *fastboot_cmd = env_get("fastbootcmd");
 
@@ -388,6 +388,9 @@ static char *strjoin(const char **chunks, char separator)
 /** android_assemble_cmdline - Assemble the command line to pass to the kernel
  * @return a newly allocated string
  */
+#define ANDROID_ARG_BOARD_SEL "board.sel="
+#define ANDROID_ARG_SCREEN_SEL "screen.sel="
+
 char *android_assemble_cmdline(const char *slot_suffix,
 				      const char *extra_args)
 {
@@ -398,6 +401,10 @@ char *android_assemble_cmdline(const char *slot_suffix,
 	char *allocated_serialno = NULL;
 	char *allocated_rootdev = NULL;
 	unsigned long rootdev_len;
+	char *board_sel, *screen_sel;
+	char *allocated_board_sel = NULL;
+	char *allocated_screen_sel = NULL;
+	int boot_mode;
 
 	env_cmdline = env_get("bootargs");
 	if (env_cmdline)
@@ -446,6 +453,37 @@ char *android_assemble_cmdline(const char *slot_suffix,
 
 	if (extra_args)
 		*(current_chunk++) = extra_args;
+
+	/* HCT: pass board/panel variant and boot mode to the kernel */
+	board_sel = env_get("board_sel");
+	if (board_sel) {
+		allocated_board_sel = malloc(strlen(ANDROID_ARG_BOARD_SEL) +
+					     strlen(board_sel) + 1);
+		memset(allocated_board_sel, 0, strlen(ANDROID_ARG_BOARD_SEL) +
+		       strlen(board_sel) + 1);
+		strcpy(allocated_board_sel, ANDROID_ARG_BOARD_SEL);
+		strcat(allocated_board_sel, board_sel);
+		*(current_chunk++) = allocated_board_sel;
+	}
+
+	screen_sel = env_get("screen_sel");
+	if (screen_sel) {
+		allocated_screen_sel = malloc(strlen(ANDROID_ARG_SCREEN_SEL) +
+					      strlen(screen_sel) + 1);
+		memset(allocated_screen_sel, 0, strlen(ANDROID_ARG_SCREEN_SEL) +
+		       strlen(screen_sel) + 1);
+		strcpy(allocated_screen_sel, ANDROID_ARG_SCREEN_SEL);
+		strcat(allocated_screen_sel, screen_sel);
+		*(current_chunk++) = allocated_screen_sel;
+	}
+
+	boot_mode = rockchip_get_boot_mode();
+	if (boot_mode == BOOT_MODE_NORMAL || boot_mode == BOOT_MODE_UNDEFINE)
+		*(current_chunk++) = "b.mode=normal";
+	else if (boot_mode == BOOT_MODE_RECOVERY)
+		*(current_chunk++) = "b.mode=recovery";
+	else if (boot_mode == BOOT_MODE_PANIC)
+		*(current_chunk++) = "b.mode=panic";
 
 	*(current_chunk++) = NULL;
 	cmdline = strjoin(cmdline_chunks, ' ');
@@ -991,7 +1029,7 @@ int android_bootloader_boot_flow(struct blk_desc *dev_desc,
 		 * simply return since we can't recover from this situation by
 		 * switching to another slot.
 		 */
-		return android_bootloader_boot_bootloader();
+		break;	/* HCT: no fastboot from the BCB */
 	}
 
 #ifdef CONFIG_ANDROID_AVB

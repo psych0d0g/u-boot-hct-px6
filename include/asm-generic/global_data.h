@@ -119,6 +119,8 @@ typedef struct global_data {
 	int pcidelay_done;
 #endif
 	struct udevice *cur_serial_dev;	/* current serial device */
+	struct udevice *mcu_serial_dev;	/* HCT: MCU UART (alias serial0) */
+	ulong hct_reserved;
 	struct arch_global_data arch;	/* architecture-specific data */
 #ifdef CONFIG_CONSOLE_RECORD
 	struct membuff console_out;	/* console output */

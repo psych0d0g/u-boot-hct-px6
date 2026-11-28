@@ -11,6 +11,7 @@
 #include <bidram.h>
 #include <bootm.h>
 #include <boot_rkimg.h>
+#include <asm/gpio.h>
 #include <cli.h>
 #include <crypto.h>
 #include <dm.h>
@@ -330,11 +331,59 @@ __weak int rockchip_dnl_key_pressed(void)
 	return 0;
 }
 
+extern int hct_adc_read_avg(int channel);
+extern int hct_screen_sel;
+extern int mcu_rpt_recovery;
+bool board_factory_test;
+
 void setup_download_mode(void)
 {
 	int vbus = 1; /* Assumed 1 in case of no rockusb */
+	unsigned int adc0, adc3;
+	int sel1, sel2;
+	char screen[16], board_sel[16];
 
 	boot_devtype_init();
+
+	/* HCT: factory test plug, board and panel variant */
+	adc0 = hct_adc_read_avg(0);
+	adc3 = hct_adc_read_avg(3);
+	if (adc3 > 800) {
+		if (adc0 > 30 && adc0 < 62)
+			board_factory_test = true;
+	}
+
+	gpio_request(125, "sel1");
+	gpio_direction_input(125);
+	gpio_request(126, "sel2");
+	gpio_direction_input(126);
+	sel1 = gpio_get_value(125);
+	sel2 = gpio_get_value(126);
+	printf("--mtc board.sel=%d,%d,%d,%d\n", adc0, sel1, sel2, adc3);
+	sprintf(board_sel, "%d,%d,%d,%d", adc0, sel1, sel2, adc3);
+	env_set("board_sel", board_sel);
+	printf("--mtc screen.sel=%d\n", hct_screen_sel);
+	sprintf(screen, "%d", hct_screen_sel);
+	env_set("screen_sel", screen);
+
+	if (mcu_rpt_recovery > 1) {
+		printf("mcu rpt_recovery %d\n", mcu_rpt_recovery);
+		env_set("reboot_mode", "recovery-key");
+		return;
+	}
+
+	if (board_factory_test) {
+		if ((rockchip_dnl_key_pressed() || is_hotkey(HK_ROCKUSB_DNL)) &&
+		    rockchip_u2phy_vbus_detect() > 0) {
+			printf("download key pressed... ");
+			printf("entering download mode...\n");
+			run_command("download", 0);
+		} else {
+			printf("entering factory test mode!\n");
+			env_set("reboot_mode", "recovery-key");
+		}
+		return;
+	}
 
 	if (rockchip_dnl_key_pressed() || is_hotkey(HK_ROCKUSB_DNL)) {
 		printf("download %skey pressed... ",

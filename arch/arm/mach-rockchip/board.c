@@ -419,11 +419,17 @@ static void early_download(void)
 #endif
 }
 
+extern void serial_find_mcu(void);
+extern void hct_board_debug_init(void);
+
 static void board_debug_init(void)
 {
 	if (!gd->serial.using_pre_serial &&
 	    !(gd->flags & GD_FLG_DISABLE_CONSOLE))
 		debug_uart_init();
+
+	serial_find_mcu();
+	hct_board_debug_init();
 
 	if (tstc()) {
 		gd->console_evt = getc();

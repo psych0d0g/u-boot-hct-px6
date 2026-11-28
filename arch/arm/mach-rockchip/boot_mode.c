@@ -5,6 +5,7 @@
  */
 
 #include <common.h>
+#include <adc.h>
 #include <boot_rkimg.h>
 #include <malloc.h>
 #include <asm/io.h>
@@ -258,4 +259,18 @@ int setup_boot_mode(void)
 	}
 
 	return 0;
+}
+
+/* HCT: read a SARADC channel 100 times and average */
+int hct_adc_read_avg(int channel)
+{
+	unsigned int val, sum = 0;
+	int i;
+
+	for (i = 0; i < 100; i++) {
+		adc_channel_single_shot("saradc", channel, &val);
+		sum += val;
+	}
+
+	return sum / 100;
 }

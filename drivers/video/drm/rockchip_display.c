@@ -53,6 +53,10 @@ DECLARE_GLOBAL_DATA_PTR;
 static LIST_HEAD(rockchip_display_list);
 static LIST_HEAD(logo_cache_list);
 
+/* HCT */
+int hct_screen_sel = -1;
+int mcu_rpt_recovery;
+
 static unsigned long memory_start;
 static unsigned long cubic_lut_memory_start;
 static unsigned long memory_end;
@@ -1696,6 +1700,8 @@ static int rockchip_display_probe(struct udevice *dev)
 	rockchip_display_fixup_dts((void *)blob);
 #endif
 
+	hct_screen_sel = 2;	/* HCT */
+
 	/* Before relocation we don't need to do anything */
 	if (!(gd->flags & GD_FLG_RELOC))
 		return 0;
@@ -1715,6 +1721,10 @@ static int rockchip_display_probe(struct udevice *dev)
 
 	ofnode_for_each_subnode(node, route_node) {
 		if (!ofnode_is_available(node))
+			continue;
+		/* HCT: skip the LVDS route if hct_screen_sel bit 6 is set */
+		if (!strcmp(node.np->name, "route-lvds") &&
+		    hct_screen_sel >= 0 && (hct_screen_sel & 0x40))
 			continue;
 		phandle = ofnode_read_u32_default(node, "connect", -1);
 		if (phandle < 0) {
