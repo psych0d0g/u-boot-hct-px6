@@ -21,6 +21,11 @@ to the stock Android on eMMC.
 
 The vendor never published this source. U-Boot is GPL-2.0+, so here it is.
 
+**Discussion, test reports and `uboot` hashes of other units:**
+[XDA thread](https://xdaforums.com/t/dev-bootloader-px6-rk3399-android-10-11-open-source-u-boot-for-hct-px6-head-units-mtch-mtce-reconstructed-vendor-source-sd-card-boot.4810483/).
+Before anything else, post the sha256 of your `uboot` partition there
+(`dd if=/dev/block/by-name/uboot bs=1M count=4 2>/dev/null | sha256sum`, root, read only).
+
 | Branch / tag | Content |
 |---|---|
 | `hct-px6-2023.05.30` (tag) | Reconstructed vendor U-Boot. Builds **byte-identical** to the shipped `uboot.img` (`U-Boot 2017.09 (May 30 2023 - 16:11:19 +0800)`, sha256 `1638e334…89b4`). |
