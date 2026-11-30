@@ -72,7 +72,7 @@ diff -urN a/common/console.c b/common/console.c
 diff -urN a/drivers/video/drm/rockchip_display.c b/drivers/video/drm/rockchip_display.c
 --- a/drivers/video/drm/rockchip_display.c
 +++ b/drivers/video/drm/rockchip_display.c
-@@ -1403,6 +1403,9 @@
+@@ -1428,6 +1428,9 @@
  	struct display_state *s;
  	int ret = 0;
  
@@ -85,7 +85,7 @@ diff -urN a/drivers/video/drm/rockchip_display.c b/drivers/video/drm/rockchip_di
 diff -urN a/include/configs/rockchip-common.h b/include/configs/rockchip-common.h
 --- a/include/configs/rockchip-common.h
 +++ b/include/configs/rockchip-common.h
-@@ -186,7 +186,9 @@
+@@ -188,7 +188,9 @@
  	"boot_fit;"
  #else
  #define RKIMG_BOOTCOMMAND			\

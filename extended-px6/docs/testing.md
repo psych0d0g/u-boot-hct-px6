@@ -7,7 +7,9 @@ from no risk to flashing.
 
 * Vendor reproduction: tag `hct-px6-2023.05.30` builds byte-identical with the vendor `uboot.img`.
 * `extended-px6` against the vendor binary (`extended-px6/tools/funcmatch.py`): all functions identical except `do_sd_first`
-  (new), `do_sysboot` (`pxe_noprompt`), `putc` (only with `CONFIG_EXTENDED_PX6_RAMLOG`) and data offsets.
+  (new), `do_sysboot` (`pxe_noprompt`), `putc` (only with `CONFIG_EXTENDED_PX6_RAMLOG`) and data offsets. Later additions
+  (`sd_android`, logo, DT log, recovery key) change the Android boot path, the display logo loader and
+  `setup_download_mode`; everything else stays identical.
 
 ## 2. Chain-load from the running Android via kexec (nothing written)
 
@@ -42,8 +44,16 @@ Only the hangs in 03/04 are kexec artefacts; on a cold boot timers, GIC and disp
 | warm reboot from Android, boot card inserted | Linux from SD |
 | cold boot (power removed), first image | stock Android: `boot mode: None` → `sd_first: boot mode 10, SD skipped`. Fixed: UNDEFINE is now accepted |
 | cold boot (power removed), fixed image | Linux from SD; the GIC reports freshly allocated LPI tables, so no previous kernel was involved |
-| no card | to be confirmed on the device |
-| Mute held | to be confirmed on the device |
+| no card | stock Android from eMMC |
+| `reboot,watchdog` from Linux on SD | `sd_first: boot mode 8, SD skipped` → stock Android (remote way back to the stock system) |
+| card with `boot`/`vendor_boot` (Android 15 based ROM, mainline kernel) | Android from SD, DTB from `vendor_boot` |
+| BCB `boot-recovery` left in the card's `misc` | `sd_android` declines, extlinux on the same card boots |
+| `reboot recovery` | recovery from eMMC |
+| Mute held, stock U-Boot logic | black screen: with VBUS Rockusb; without it the recovery kernel got the DTB of `boot` |
+| Mute held, fixed (`extended-px6-2026.11.30`) | one extra reset, then recovery from eMMC with its own DTB |
+
+`sd_android`, the DT log and the recovery key change were tested the same way: first by kexec chain-load
+(nothing written; Android from SD and the U-Boot log under `/proc/device-tree/chosen`), then flashed.
 
 The RAM log build (`rk3399-extended-px6-ramlog_defconfig`) made the cold boot failure visible: the complete U-Boot log of
 that boot was readable in the stock Android under `/sys/fs/pstore/console-ramoops-0`.

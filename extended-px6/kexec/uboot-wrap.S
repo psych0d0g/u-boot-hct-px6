@@ -38,7 +38,13 @@ tramp:
 	cmp	x8, #0x8		// EL2?
 	b.ne	3f
 	msr	cnthp_ctl_el2, xzr
-3:	movz	x8, #0xfee0, lsl #16	// GICD 0xfee00000
+3:	// boot mode in the PMU-GRF to normal (0x5242c300): after reboot,watchdog it holds c308 and sd_first
+	// would skip the SD card. kexec test only, so the test can run remotely from the stock Android.
+	movz	x8, #0xff32, lsl #16
+	movz	w9, #0xc300
+	movk	w9, #0x5242, lsl #16
+	str	w9, [x8, #0x300]
+	movz	x8, #0xfee0, lsl #16	// GICD 0xfee00000
 	mov	w9, #-1
 	mov	x10, #0
 4:	add	x11, x8, x10

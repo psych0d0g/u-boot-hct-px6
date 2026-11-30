@@ -30,7 +30,7 @@ Before anything else, post the sha256 of your `uboot` partition there
 |---|---|
 | `hct-px6-2023.05.30` (tag) | Reconstructed vendor U-Boot. Builds **byte-identical** to the shipped `uboot.img` (`U-Boot 2017.09 (May 30 2023 - 16:11:19 +0800)`, sha256 `1638e334…89b4`). |
 | `hct-px6` | Same as the tag. |
-| `extended-px6` (default) | Vendor U-Boot + `sd_first` (SD before eMMC) + optional RAM console log. Running on a real unit. |
+| `extended-px6` (default) | Vendor U-Boot + SD card first (extlinux or Android `boot`/`vendor_boot`), recovery key fix, optional U-Boot log for Linux. Running on a real unit. |
 
 Base: [rockchip-linux/u-boot](https://github.com/rockchip-linux/u-boot) `next-dev` at `3f6560547e` (2022-04-15),
 `rk3399_defconfig` + `CONFIG_OPTEE_ALWAYS_USE_SECURITY_PARTITION=y`, Linaro GCC 6.3.1 2017.05.
@@ -38,14 +38,24 @@ Everything HCT changed is in two commits on top; see [extended-px6/docs/reconstr
 
 ## What `extended-px6` adds
 
-* **SD card first.** Before the normal Android boot, `sd_first` scans the SD card (`mmc 1`) with the U-Boot distro
-  logic (`extlinux/extlinux.conf`, `boot.scr`, `efi/boot/bootaa64.efi`) on the partition marked *legacy BIOS bootable*.
+* **SD card first.** Before the normal Android boot, `sd_first` tries the SD card (`mmc 1`):
+  1. **Android from SD** (`sd_android`): if the card has GPT partitions `boot` and `vendor_boot`, it boots them like
+     Android (boot image header v3/v4, DTB from `vendor_boot`, bootconfig, optional LZ4 kernel)
+  2. **distro boot**: `extlinux/extlinux.conf`, `boot.scr`, `efi/boot/bootaa64.efi` on the partition marked
+     *legacy BIOS bootable*
   * no card, or nothing bootable on it → stock Android from eMMC, exactly as before
   * Mute key held (recovery key), `reboot recovery`, recovery command in `misc`, fastboot hotkey → SD is skipped,
-    the stock recovery stays reachable
-* **Optional RAM log** (`CONFIG_EXTENDED_PX6_RAMLOG`, `rk3399-extended-px6-ramlog_defconfig`): the U-Boot console is copied into
-  the ramoops console zone. These units have no accessible debug UART; with this option the U-Boot log of a boot is
-  visible in the next Android as `/sys/fs/pstore/console-ramoops-0`.
+    the recovery on eMMC stays reachable
+* **Recovery key fix.** The Mute key (recovery key) always starts the recovery and never the Rockusb download mode
+  (in a car there is usually something on USB, so the stock U-Boot ended in a black screen waiting for a PC). It also
+  reboots once into recovery mode, so the recovery gets its own DTB; the stock U-Boot started the recovery kernel with
+  the DTB of `boot`, which breaks any recovery with a different kernel (e.g. TWRP on a mainline kernel).
+* **Boot logo from the SD card**: `/logo.bmp` on the bootable SD partition replaces the logo (note: on the tested unit
+  the U-Boot logo is never visible, not even with the stock U-Boot).
+* **U-Boot log** (`rk3399-extended-px6-ramlog_defconfig`): the U-Boot console is copied into the ramoops console zone
+  and passed to the kernel as `/chosen/extended-px6,u-boot-log`. These units have no accessible debug UART; Linux
+  shows the log of the current boot in `/proc/device-tree/chosen/extended-px6,u-boot-log` (and, if the zone survives,
+  in the next boot under `/sys/fs/pstore/console-ramoops-0`).
 
 Everything else (DDR blob/miniloader in the IDB, trust/OP-TEE, display, HCT board detection) is unchanged.
 SD card requirements and load addresses: [extended-px6/docs/sd-boot.md](../extended-px6/docs/sd-boot.md).
@@ -55,9 +65,10 @@ SD card requirements and load addresses: [extended-px6/docs/sd-boot.md](../exten
 Tested on an AVIN Avant 4 (RK3399, HCT board, MCU MTCH, Malaysk PX6 Android 11):
 
 * reconstructed tag: byte-identical with the vendor binary and the Malaysk package
-* `extended-px6`: flashed to the `uboot` partition; cold boot (power removed) and warm reboot start Linux from the SD card,
-  without a card the stock Android starts as before
-* still to be confirmed on the device: boot without card after the last change, Mute → stock recovery
+* `extended-px6` (release `extended-px6-2026.11.30`, flashed): cold boot (power removed) and warm reboot start Android
+  (`boot`/`vendor_boot`) or extlinux from the SD card; without a card the stock Android starts as before; Mute and
+  `reboot recovery` start the recovery on eMMC; `reboot,watchdog` skips the SD card
+* not verified: LZ4-compressed kernel from SD, boot logo from SD (the U-Boot logo is never visible on this unit)
 
 Other HCT PX6 units of the same generation very likely use the same `uboot.img` (the Malaysk package ships one image
 for all PX6 units), but this is only verified on one device. Compare the sha256 of your `uboot` partition first.
@@ -77,8 +88,8 @@ You flash this at your own risk.
 # git clone --depth 1 https://github.com/rockchip-android/gcc-linaro-6.3.1-2017.05-x86_64_aarch64-linux-gnu.git
 export CROSS_COMPILE=/path/to/gcc-linaro-6.3.1-2017.05-x86_64_aarch64-linux-gnu/bin/aarch64-linux-gnu-
 
-extended-px6/build.sh rk3399-extended-px6_defconfig          # -> out/uboot.img (SD first)
-extended-px6/build.sh rk3399-extended-px6-ramlog_defconfig   # -> out/uboot.img (SD first + RAM log)
+extended-px6/build.sh rk3399-extended-px6_defconfig          # -> out/uboot.img
+extended-px6/build.sh rk3399-extended-px6-ramlog_defconfig   # -> out/uboot.img (+ U-Boot log, the released image)
 
 # vendor reproduction, on tag hct-px6-2023.05.30:
 extended-px6/build.sh --vendor                         # must print BYTE-IDENTICAL if a vendor uboot.bin is given
