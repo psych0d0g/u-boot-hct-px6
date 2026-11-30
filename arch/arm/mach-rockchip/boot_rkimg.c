@@ -385,9 +385,30 @@ void setup_download_mode(void)
 		return;
 	}
 
-	if (rockchip_dnl_key_pressed() || is_hotkey(HK_ROCKUSB_DNL)) {
-		printf("download %skey pressed... ",
-		       is_hotkey(HK_ROCKUSB_DNL) ? "hot" : "");
+	/* extended-px6: SARADC levels for finding usable boot keys */
+	printf("extended-px6: saradc %d %d %d %d %d %d\n",
+	       hct_adc_read_avg(0), hct_adc_read_avg(1), hct_adc_read_avg(2),
+	       hct_adc_read_avg(3), hct_adc_read_avg(4), hct_adc_read_avg(5));
+
+	/* extended-px6: the key always means recovery, never rockusb (VBUS is common in a car) */
+	if (rockchip_dnl_key_pressed()) {
+		/*
+		 * The kernel DTB was already loaded in board_init(), from "boot"
+		 * unless the boot mode was recovery at that point. Starting the
+		 * recovery now would pair its kernel with the wrong DTB. Reboot
+		 * with the "reboot recovery" register value instead; the second
+		 * pass takes the regular recovery path (no loop: there the mode
+		 * is already recovery).
+		 */
+		if (rockchip_get_boot_mode() != BOOT_MODE_RECOVERY) {
+			printf("recovery key pressed, rebooting into recovery\n");
+			writel(BOOT_RECOVERY, (void *)CONFIG_ROCKCHIP_BOOT_MODE_REG);
+			do_reset(NULL, 0, 0, NULL);
+		}
+		printf("recovery key pressed, entering recovery mode!\n");
+		env_set("reboot_mode", "recovery-key");
+	} else if (is_hotkey(HK_ROCKUSB_DNL)) {
+		printf("download %skey pressed... ", "hot");
 #ifdef CONFIG_CMD_ROCKUSB
 		vbus = rockchip_u2phy_vbus_detect();
 #endif
