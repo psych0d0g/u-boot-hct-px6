@@ -1143,6 +1143,54 @@ char *board_fdt_chosen_bootargs(void *fdt)
 	return (char *)bootargs;
 }
 
+#if defined(CONFIG_ANDROID_BOOT_IMAGE) && defined(CONFIG_XBC)
+/* extended-px6: is "key" (k bytes) set in the bootconfig text buf[0..size)? */
+static int xbc_key_set(const char *buf, ulong size, const char *key, ulong k)
+{
+	const char *p = buf, *end = buf + size, *l;
+
+	while (p && p < end) {
+		for (l = p; l < end && (*l == ' ' || *l == '\t'); l++)
+			;
+		if ((ulong)(end - l) > k && !memcmp(l, key, k) &&
+		    (l[k] == '=' || l[k] == ' ' || l[k] == '\t' || l[k] == '+' || l[k] == ':'))
+			return 1;
+		p = memchr(p, '\n', end - p);
+		if (p)
+			p++;
+	}
+
+	return 0;
+}
+
+/*
+ * extended-px6: drop bootloader parameters whose key the vendor bootconfig already sets, and repeated ones.
+ * The kernel rejects the whole bootconfig on a redefined key (lib/bootconfig.c, "Value is redefined").
+ */
+static void xbc_drop_dups(char *params, const char *vbc, ulong vbc_size)
+{
+	char *out = params, *p = params, *nl, *eq;
+	ulong n, k;
+
+	while (*p) {
+		nl = strchr(p, '\n');
+		n = nl ? nl - p + 1 : strlen(p);
+		eq = memchr(p, '=', n);
+		k = eq ? eq - p : n;
+		if (k > 0 && *p != '\n' && !xbc_key_set(vbc, vbc_size, p, k) &&
+		    !xbc_key_set(params, out - params, p, k) &&
+		    !(k == 24 && !memcmp(p, "androidboot.storagemedia", 24))) {
+			memmove(out, p, n);
+			out += n;
+		} else if (k > 0 && *p != '\n') {
+			printf("bootconfig: %.*s dropped (set by vendor_boot or twice)\n", (int)k, p);
+		}
+		p += n;
+	}
+	*out = '\0';
+}
+#endif
+
 int ft_verify_fdt(void *fdt)
 {
 	/* for android header v4+, we load bootparams and fixup initrd */
@@ -1160,8 +1208,11 @@ int ft_verify_fdt(void *fdt)
 		return 1;
 
 	bootargs = env_get("andr_bootargs");
-	if (!bootargs)
-		return 1;
+	if (!bootargs) {
+		static char none[1];	/* extended-px6: the trailer is needed anyway */
+
+		bootargs = none;
+	}
 
 	/* trans character: space to new line */
 	p = bootargs;
@@ -1180,9 +1231,17 @@ int ft_verify_fdt(void *fdt)
 	 *
 	 * we have to add boot params by now.
 	 */
-	len = addBootConfigParameters((char *)bootargs, strlen(bootargs),
-		(u64)hdr->ramdisk_addr + hdr->ramdisk_size +
-		hdr->vendor_ramdisk_size, hdr->vendor_bootconfig_size);
+	xbc_drop_dups(bootargs, (const char *)(ulong)(hdr->ramdisk_addr + hdr->ramdisk_size +
+		      hdr->vendor_ramdisk_size), hdr->vendor_bootconfig_size);
+	if (*bootargs)
+		len = addBootConfigParameters((char *)bootargs, strlen(bootargs),
+			(u64)hdr->ramdisk_addr + hdr->ramdisk_size +
+			hdr->vendor_ramdisk_size, hdr->vendor_bootconfig_size);
+	else	/* addBootConfigParameters() writes no trailer without parameters */
+		len = addBootConfigTrailer((u64)hdr->ramdisk_addr + hdr->ramdisk_size +
+			hdr->vendor_ramdisk_size, hdr->vendor_bootconfig_size);
+	printf("bootconfig: %u + %u bytes at 0x%08lx\n", hdr->vendor_bootconfig_size, len,
+	       (ulong)hdr->ramdisk_addr + hdr->ramdisk_size + hdr->vendor_ramdisk_size);
 	if (len < 0) {
 		printf("error: addBootConfigParameters\n");
 		return 0;

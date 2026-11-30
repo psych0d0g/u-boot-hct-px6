@@ -43,7 +43,7 @@ int android_bootloader_message_load(
 		return -1;
 	}
 
-	if (blk_dread(dev_desc, part_info->start + android_bcb_msg_sector_offset(),
+	if (blk_dread(dev_desc, part_info->start + (env_get("sd_android") ? 0 : android_bcb_msg_sector_offset()),
 	     message_blocks, message) !=
 	    message_blocks) {
 		printf("Could not read from misc partition\n");
@@ -59,7 +59,7 @@ static int android_bootloader_message_write(
 	struct android_bootloader_message *message)
 {
 	ulong message_blocks = sizeof(struct android_bootloader_message) /
-	    part_info->blksz + android_bcb_msg_sector_offset();
+	    part_info->blksz + (env_get("sd_android") ? 0 : android_bcb_msg_sector_offset());
 
 	if (message_blocks > part_info->size) {
 		printf("misc partition too small.\n");
@@ -968,8 +968,9 @@ int android_bootloader_boot_flow(struct blk_desc *dev_desc,
 		printf("Could not find misc partition\n");
 	} else {
 #ifdef CONFIG_ANDROID_KEYMASTER_CA
-		/* load attestation key from misc partition. */
-		load_attestation_key(dev_desc, &misc_part_info);
+		/* load attestation key from misc partition (not from the SD card: it would go to OP-TEE storage) */
+		if (!env_get("sd_android"))
+			load_attestation_key(dev_desc, &misc_part_info);
 #endif
 
 		mode = android_bootloader_load_and_clear_mode(dev_desc,
@@ -983,6 +984,11 @@ int android_bootloader_boot_flow(struct blk_desc *dev_desc,
 	}
 
 	printf("ANDROID: reboot reason: \"%s\"\n", android_boot_mode_str(mode));
+	if (env_get("sd_android") && mode != ANDROID_BOOT_MODE_NORMAL) {
+		printf("sd_first: BCB on SD asks for %s, no Android start from SD\n",
+		       android_boot_mode_str(mode));
+		return -1;
+	}
 #ifdef CONFIG_ANDROID_AB
 	/* Get current slot_suffix */
 	if (ab_get_slot_suffix(slot_suffix))
@@ -1037,7 +1043,7 @@ int android_bootloader_boot_flow(struct blk_desc *dev_desc,
 	disk_partition_t vbmeta_part_info;
 
 #ifdef CONFIG_OPTEE_CLIENT
-	if (trusty_read_vbootkey_enable_flag(&vboot_flag)) {
+	if (!env_get("sd_android") && trusty_read_vbootkey_enable_flag(&vboot_flag)) {
 		printf("Can't read vboot flag\n");
 		return -1;
 	}
@@ -1054,7 +1060,7 @@ int android_bootloader_boot_flow(struct blk_desc *dev_desc,
 		part_num = part_get_info_by_name(dev_desc,
 						 ANDROID_PARTITION_VBMETA,
 						 &vbmeta_part_info);
-		if (part_num < 0) {
+		if (part_num < 0 || env_get("sd_android")) {
 			printf("Not AVB images, AVB skip\n");
 			env_update("bootargs",
 				   "androidboot.verifiedbootstate=orange");
@@ -1122,9 +1128,17 @@ int android_bootloader_boot_flow(struct blk_desc *dev_desc,
 	}
 #endif
 #ifdef CONFIG_OPTEE_CLIENT
-	if (trusty_notify_optee_uboot_end())
+	if (!env_get("sd_android") && trusty_notify_optee_uboot_end())
 		printf("Close optee client failed!\n");
 #endif
+
+	/* extended-px6: everything is loaded, bootm runs with the eMMC as boot device like the extlinux path */
+	{
+		extern struct blk_desc *sd_android_emmc;
+
+		if (env_get("sd_android") && sd_android_emmc)
+			rockchip_set_bootdev(sd_android_emmc);
+	}
 
 #ifdef CONFIG_AMP
 	return android_bootloader_boot_kernel(load_address);

@@ -168,6 +168,7 @@
 		"setenv pxe_noprompt 1; " \
 		"setenv ramdisk_addr_r 0x0c000000; " \
 		"setenv initrd_high 0xffffffffffffffff; setenv fdt_high 0xffffffffffffffff; " \
+		"sd_android; " \
 		"setenv devnum 1; run mmc_boot; " \
 		"setenv pxe_noprompt; " \
 		"echo sd_first: no boot from SD, back to eMMC; " \

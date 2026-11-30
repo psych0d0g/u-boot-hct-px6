@@ -5,6 +5,19 @@
 #include <common.h>
 #include <command.h>
 #include <boot_rkimg.h>
+#include <android_bootloader.h>
+#include <blk.h>
+#include <malloc.h>
+#include <part.h>
+#include <sysmem.h>
+
+#define SD_ANDROID_KERNEL	0x00400000UL	/* 2 MiB aligned: mainline arm64 Image has text_offset 0 */
+#define SD_ANDROID_FDT		0x0bf00000UL
+#define SD_ANDROID_RAMDISK	0x0c000000UL
+#define SD_ANDROID_KERNEL_C	0x06000000UL	/* lz4 kernel (frame format), up to 0x08300000 */
+
+/* eMMC boot device while the SD card is tried; android_bootloader.c switches back to it before bootm */
+struct blk_desc *sd_android_emmc;
 
 static int do_sd_first(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[])
 {
@@ -21,6 +34,65 @@ static int do_sd_first(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[]
 
 	return CMD_RET_SUCCESS;
 }
+
+static const char * const sd_android_vars[] = {
+	"bootargs", "kernel_addr_r", "fdt_addr_r", "ramdisk_addr_r", "bootm-no-reloc", "android_addr_r",
+	"os_comp", "andr_bootargs", "android_root_devnum", "android_slotsufix", "kernel_addr_c",
+};
+
+static int do_sd_android(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[])
+{
+	char *save[ARRAY_SIZE(sd_android_vars)];
+	disk_partition_t part;
+	struct blk_desc *sd;
+	ulong addr;
+	int i, ret;
+
+	sd = blk_get_devnum_by_type(IF_TYPE_MMC, 1);
+	if (!sd || part_get_info_by_name(sd, "boot", &part) < 0 ||
+	    part_get_info_by_name(sd, "vendor_boot", &part) < 0) {
+		printf("sd_first: no boot/vendor_boot on SD, no Android start\n");
+		return CMD_RET_SUCCESS;
+	}
+
+	for (i = 0; i < ARRAY_SIZE(sd_android_vars); i++) {
+		char *v = env_get(sd_android_vars[i]);
+
+		save[i] = v ? strdup(v) : NULL;
+	}
+	sd_android_emmc = rockchip_get_bootdev();
+	env_set("sd_android", "1");
+	env_set_hex("kernel_addr_r", SD_ANDROID_KERNEL);
+	env_set_hex("fdt_addr_r", SD_ANDROID_FDT);
+	env_set_hex("ramdisk_addr_r", SD_ANDROID_RAMDISK);
+	/* lz4 frame kernel: loaded here, unpacked to kernel_addr_r (up to CONFIG_SYS_BOOTM_LEN = 64 MiB, ends 0x04400000) */
+	env_set_hex("kernel_addr_c", SD_ANDROID_KERNEL_C);
+	printf("sd_first: Android start from SD (boot, vendor_boot)\n");
+	rockchip_set_bootdev(sd);
+
+	ret = android_bootloader_boot_flow(sd, SD_ANDROID_KERNEL);
+
+	/* only reached if the Android start failed: back to the eMMC state for extlinux and boot_android */
+	printf("sd_first: Android start from SD failed (%d)\n", ret);
+	if (sd_android_emmc)
+		rockchip_set_bootdev(sd_android_emmc);
+	sd_android_emmc = NULL;
+	addr = env_get_ulong("android_addr_r", 16, 0);
+	if (addr == SD_ANDROID_KERNEL - 0x1000)	/* MEM_KERNEL, else boot_android from eMMC finds it taken */
+		sysmem_free(addr);
+	sysmem_free(SD_ANDROID_RAMDISK);		/* MEM_RAMDISK (error message if not allocated yet) */
+	env_set("sd_android", NULL);
+	for (i = 0; i < ARRAY_SIZE(sd_android_vars); i++) {
+		env_set(sd_android_vars[i], save[i]);
+		free(save[i]);
+	}
+
+	return CMD_RET_SUCCESS;
+}
+
+U_BOOT_CMD(sd_android, 1, 0, do_sd_android,
+	   "boot Android (boot + vendor_boot) from the SD card (mmc 1), returns on failure",
+	   "");
 
 U_BOOT_CMD(sd_first, 1, 0, do_sd_first,
 	   "try to boot from SD card (mmc 1) before eMMC, normal boot mode only",

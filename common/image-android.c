@@ -14,6 +14,7 @@
 #include <boot_rkimg.h>
 #include <crypto.h>
 #include <sysmem.h>
+#include <linux/libfdt.h>
 #include <u-boot/sha1.h>
 #ifdef CONFIG_RKIMG_BOOTLOADER
 #include <asm/arch/resource_img.h>
@@ -337,6 +338,35 @@ typedef enum {
 static sha1_context sha1_ctx;
 #endif
 
+/* extended-px6: DTB from the dtb section of vendor_boot (SD start), no resource file, no dtbo */
+static int sd_android_load_dtb(struct blk_desc *desc, struct andr_img_hdr *hdr)
+{
+	ulong pgsz = hdr->vendor_page_size, off, cnt;
+	void *fdt = (void *)env_get_ulong("fdt_addr_r", 16, 0);
+	disk_partition_t part;
+
+	if (hdr->header_version < 3 || !hdr->dtb_size || !pgsz || !fdt) {
+		printf("sd_first: no DTB in vendor_boot\n");
+		return -ENOENT;
+	}
+	if (hdr->dtb_size > SZ_1M || part_get_info_by_name(desc, ANDROID_PARTITION_VENDOR_BOOT, &part) < 0)
+		return -EINVAL;
+	off = ALIGN(hdr->vendor_header_version > 3 ? VENDOR_BOOT_HDRv4_SIZE : VENDOR_BOOT_HDRv3_SIZE, pgsz) +
+	      ALIGN(hdr->vendor_ramdisk_size, pgsz);
+	if (off % desc->blksz)
+		return -EINVAL;
+	cnt = DIV_ROUND_UP(hdr->dtb_size, desc->blksz);
+	if (blk_dread(desc, part.start + off / desc->blksz, cnt, fdt) != cnt)
+		return -EIO;
+	if (fdt_check_header(fdt) || fdt_totalsize(fdt) > hdr->dtb_size) {
+		printf("sd_first: DTB in vendor_boot invalid\n");
+		return -EBADF;
+	}
+	printf("sd_first: DTB from vendor_boot, %u bytes at 0x%08lx\n", fdt_totalsize(fdt), (ulong)fdt);
+
+	return 0;
+}
+
 static int image_load(img_t img, struct andr_img_hdr *hdr,
 		      ulong blkstart, void *ram_base,
 		      struct udevice *crypto)
@@ -496,6 +526,8 @@ static int image_load(img_t img, struct andr_img_hdr *hdr,
 		typesz = sizeof(hdr->dtb_size);
 		break;
 	case IMG_RK_DTB:
+		if (env_get("sd_android"))
+			return sd_android_load_dtb(desc, hdr);
 #ifdef CONFIG_RKIMG_BOOTLOADER
 		/* No going further, it handles DTBO, HW-ID, etc */
 		buffer = (void *)env_get_ulong("fdt_addr_r", 16, 0);
