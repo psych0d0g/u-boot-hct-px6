@@ -36,6 +36,7 @@ obj-y += lowlevel_init.o
 obj-y += boot_mode.o
 obj-y += boot_rkimg.o
 obj-y += sd_first.o
+obj-$(CONFIG_EXTENDED_PX6_DT_LOG) += extended_px6_log.o
 obj-y += board.o
 obj-y += iomem.o
 obj-y += memblk.o

@@ -335,6 +335,17 @@ config EXTENDED_PX6_RAMLOG
 	  Linux as /sys/fs/pstore/console-ramoops-0, unless that kernel
 	  overwrites the zone itself (earlycon=ramlog).
 
+config EXTENDED_PX6_DT_LOG
+	bool "extended-px6: pass the U-Boot log to the kernel in /chosen"
+	depends on OF_LIBFDT
+	default y if EXTENDED_PX6_RAMLOG
+	help
+	  Before the kernel starts, the U-Boot console log in the ramoops zone
+	  (written by EXTENDED_PX6_RAMLOG) is added to the kernel device tree as the string
+	  property /chosen/extended-px6,u-boot-log. Linux shows it as
+	  /proc/device-tree/chosen/extended-px6,u-boot-log, independent of what
+	  the kernel does with the ramoops zone.
+
 config ROCKCHIP_RK3399
 	bool "Support Rockchip RK3399"
 	select ARM64
