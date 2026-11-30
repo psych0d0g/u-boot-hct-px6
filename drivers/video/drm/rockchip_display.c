@@ -1259,6 +1259,31 @@ static int load_kernel_bmp_logo(struct logo_info *logo, const char *bmp_name)
 	return 0;
 }
 
+#include <fs.h>
+
+/* extended-px6: "sd:<part>:<path>" reads a BMP from the SD card (mmc 1) instead of the resource image */
+static int ext_read_logo_file(void *buf, const char *name, int offset, int len)
+{
+	char part[8];
+	const char *path;
+	loff_t got = 0;
+	int n;
+
+	if (strncmp(name, "sd:", 3))
+		return rockchip_read_resource_file(buf, name, offset, len);
+	path = strchr(name + 3, ':');
+	n = path ? path - (name + 3) : 0;
+	if (n <= 0 || n > 2)
+		return -EINVAL;
+	snprintf(part, sizeof(part), "1:%.*s", n, name + 3);
+	if (fs_set_blk_dev("mmc", part, FS_TYPE_ANY))
+		return -ENODEV;
+	if (fs_read(path + 1, (ulong)buf, offset, len, &got))
+		return -EIO;
+
+	return (int)got;
+}
+
 static int load_bmp_logo(struct logo_info *logo, const char *bmp_name)
 {
 #ifdef CONFIG_ROCKCHIP_RESOURCE_IMAGE
@@ -1285,7 +1310,7 @@ static int load_bmp_logo(struct logo_info *logo, const char *bmp_name)
 	if (!header)
 		return -ENOMEM;
 
-	len = rockchip_read_resource_file(header, bmp_name, 0, RK_BLK_SIZE);
+	len = ext_read_logo_file(header, bmp_name, 0, RK_BLK_SIZE);
 	if (len != RK_BLK_SIZE) {
 		ret = -EINVAL;
 		goto free_header;
@@ -1312,7 +1337,7 @@ static int load_bmp_logo(struct logo_info *logo, const char *bmp_name)
 		dst = pdst;
 	}
 
-	len = rockchip_read_resource_file(pdst, bmp_name, 0, size);
+	len = ext_read_logo_file(pdst, bmp_name, 0, size);
 	if (len != size) {
 		printf("failed to load bmp %s\n", bmp_name);
 		ret = -ENOENT;

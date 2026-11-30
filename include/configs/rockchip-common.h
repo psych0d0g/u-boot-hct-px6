@@ -165,6 +165,7 @@
 	"if mmc dev 1; then " \
 		"setenv emmc_devtype ${devtype}; setenv emmc_devnum ${devnum}; " \
 		"echo sd_first: SD found, scanning; " \
+		"sd_logo; " \
 		"setenv pxe_noprompt 1; " \
 		"setenv ramdisk_addr_r 0x0c000000; " \
 		"setenv initrd_high 0xffffffffffffffff; setenv fdt_high 0xffffffffffffffff; " \

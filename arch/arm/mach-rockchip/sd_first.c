@@ -4,7 +4,11 @@
  */
 #include <common.h>
 #include <command.h>
+extern int rockchip_show_bmp(const char *bmp);
 #include <boot_rkimg.h>
+#include <fs.h>
+#include <part.h>
+#include <blk.h>
 #include <android_bootloader.h>
 #include <blk.h>
 #include <malloc.h>
@@ -92,6 +96,37 @@ static int do_sd_android(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv
 
 U_BOOT_CMD(sd_android, 1, 0, do_sd_android,
 	   "boot Android (boot + vendor_boot) from the SD card (mmc 1), returns on failure",
+	   "");
+
+/* extended-px6: show /logo.bmp from the bootable partition of the SD card, if there is one */
+static int do_sd_logo(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[])
+{
+	struct blk_desc *sd = blk_get_devnum_by_type(IF_TYPE_MMC, 1);
+	disk_partition_t info;
+	char name[32], part[8];
+	int i;
+
+	if (!sd)
+		return CMD_RET_SUCCESS;
+	for (i = 1; i <= 16; i++) {
+		if (part_get_info(sd, i, &info) || !info.bootable)
+			continue;
+		snprintf(part, sizeof(part), "1:%d", i);
+		if (fs_set_blk_dev("mmc", part, FS_TYPE_ANY))
+			continue;
+		if (!fs_exists("/logo.bmp"))
+			continue;
+		snprintf(name, sizeof(name), "sd:%d:/logo.bmp", i);
+		printf("sd_first: logo from SD partition %d\n", i);
+		rockchip_show_bmp(name);
+		break;
+	}
+
+	return CMD_RET_SUCCESS;
+}
+
+U_BOOT_CMD(sd_logo, 1, 0, do_sd_logo,
+	   "show /logo.bmp from the bootable partition of the SD card (mmc 1)",
 	   "");
 
 U_BOOT_CMD(sd_first, 1, 0, do_sd_first,
