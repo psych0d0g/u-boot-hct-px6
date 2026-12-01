@@ -41,21 +41,20 @@ static int do_sd_first(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[]
 
 static const char * const sd_android_vars[] = {
 	"bootargs", "kernel_addr_r", "fdt_addr_r", "ramdisk_addr_r", "bootm-no-reloc", "android_addr_r",
-	"os_comp", "andr_bootargs", "android_root_devnum", "android_slotsufix", "kernel_addr_c",
+	"os_comp", "andr_bootargs", "android_root_devnum", "android_slotsufix", "kernel_addr_c", "xbc_boot_devices",
 };
 
-static int do_sd_android(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[])
+/* Android (boot + vendor_boot) from device sd; "what" names it in the log. Returns on failure. */
+static int own_android(struct blk_desc *sd, const char *what)
 {
 	char *save[ARRAY_SIZE(sd_android_vars)];
 	disk_partition_t part;
-	struct blk_desc *sd;
 	ulong addr;
 	int i, ret;
 
-	sd = blk_get_devnum_by_type(IF_TYPE_MMC, 1);
 	if (!sd || part_get_info_by_name(sd, "boot", &part) < 0 ||
 	    part_get_info_by_name(sd, "vendor_boot", &part) < 0) {
-		printf("sd_first: no boot/vendor_boot on SD, no Android start\n");
+		printf("sd_first: no boot/vendor_boot on %s, no Android start\n", what);
 		return CMD_RET_SUCCESS;
 	}
 
@@ -71,13 +70,13 @@ static int do_sd_android(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv
 	env_set_hex("ramdisk_addr_r", SD_ANDROID_RAMDISK);
 	/* lz4 frame kernel: loaded here, unpacked to kernel_addr_r (up to CONFIG_SYS_BOOTM_LEN = 64 MiB, ends 0x04400000) */
 	env_set_hex("kernel_addr_c", SD_ANDROID_KERNEL_C);
-	printf("sd_first: Android start from SD (boot, vendor_boot)\n");
+	printf("sd_first: Android start from %s (boot, vendor_boot)\n", what);
 	rockchip_set_bootdev(sd);
 
 	ret = android_bootloader_boot_flow(sd, SD_ANDROID_KERNEL);
 
 	/* only reached if the Android start failed: back to the eMMC state for extlinux and boot_android */
-	printf("sd_first: Android start from SD failed (%d)\n", ret);
+	printf("sd_first: Android start from %s failed (%d)\n", what, ret);
 	if (sd_android_emmc)
 		rockchip_set_bootdev(sd_android_emmc);
 	sd_android_emmc = NULL;
@@ -93,6 +92,36 @@ static int do_sd_android(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv
 
 	return CMD_RET_SUCCESS;
 }
+
+static int do_sd_android(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[])
+{
+	env_set("xbc_boot_devices", "fe320000.mmc");
+	own_android(blk_get_devnum_by_type(IF_TYPE_MMC, 1), "SD");
+	env_set("xbc_boot_devices", NULL);
+
+	return CMD_RET_SUCCESS;
+}
+
+/* extended-px6: the same from the eMMC (the boot device here), normal boot mode only */
+static int do_emmc_android(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[])
+{
+	int mode = rockchip_get_boot_mode();
+
+	if (mode != BOOT_MODE_NORMAL && mode != BOOT_MODE_UNDEFINE) {
+		printf("emmc_android: boot mode %d, skipped\n", mode);
+		return CMD_RET_SUCCESS;
+	}
+
+	env_set("xbc_boot_devices", "fe330000.mmc");
+	own_android(rockchip_get_bootdev(), "eMMC");
+	env_set("xbc_boot_devices", NULL);
+
+	return CMD_RET_SUCCESS;
+}
+
+U_BOOT_CMD(emmc_android, 1, 0, do_emmc_android,
+	   "boot Android (boot + vendor_boot) from the eMMC like sd_android, normal boot mode only, returns on failure",
+	   "");
 
 U_BOOT_CMD(sd_android, 1, 0, do_sd_android,
 	   "boot Android (boot + vendor_boot) from the SD card (mmc 1), returns on failure",

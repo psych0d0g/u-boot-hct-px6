@@ -5,6 +5,7 @@
  */
 
 #include <common.h>
+#include <malloc.h>
 #include <amp.h>
 #include <android_ab.h>
 #include <android_bootloader.h>
@@ -1191,6 +1192,28 @@ static void xbc_drop_dups(char *params, const char *vbc, ulong vbc_size)
 }
 #endif
 
+#if defined(CONFIG_ANDROID_BOOT_IMAGE) && defined(CONFIG_XBC)
+/* extended-px6: comment out "key" in the vendor bootconfig ('#' at the line start, size unchanged) */
+static void xbc_comment_key(char *buf, ulong size, const char *key)
+{
+	char *p = buf, *end = buf + size, *l;
+	ulong k = strlen(key);
+
+	while (p && p < end) {
+		for (l = p; l < end && (*l == ' ' || *l == '\t'); l++)
+			;
+		if ((ulong)(end - l) > k && !memcmp(l, key, k) &&
+		    (l[k] == '=' || l[k] == ' ' || l[k] == '\t' || l[k] == '+' || l[k] == ':')) {
+			*l = '#';
+			printf("bootconfig: %s from vendor_boot replaced\n", key);
+		}
+		p = memchr(p, '\n', end - p);
+		if (p)
+			p++;
+	}
+}
+#endif
+
 int ft_verify_fdt(void *fdt)
 {
 	/* for android header v4+, we load bootparams and fixup initrd */
@@ -1231,6 +1254,22 @@ int ft_verify_fdt(void *fdt)
 	 *
 	 * we have to add boot params by now.
 	 */
+	/* extended-px6: own Android start sets the boot device for the by-name links (SD or eMMC) */
+	{
+		const char *bd = env_get("xbc_boot_devices");
+
+		if (bd) {
+			char *nb = malloc(strlen(bootargs) + strlen(bd) + 32);
+
+			if (nb) {
+				xbc_comment_key((char *)(ulong)(hdr->ramdisk_addr + hdr->ramdisk_size +
+						hdr->vendor_ramdisk_size), hdr->vendor_bootconfig_size,
+						"androidboot.boot_devices");
+				sprintf(nb, "androidboot.boot_devices=%s\n%s", bd, bootargs);
+				bootargs = nb;	/* leaks once per boot attempt, U-Boot ends with bootm */
+			}
+		}
+	}
 	xbc_drop_dups(bootargs, (const char *)(ulong)(hdr->ramdisk_addr + hdr->ramdisk_size +
 		      hdr->vendor_ramdisk_size), hdr->vendor_bootconfig_size);
 	if (*bootargs)

@@ -189,6 +189,7 @@
 #else
 #define RKIMG_BOOTCOMMAND			\
 	"sd_first;"				\
+	"emmc_android;"				\
 	"boot_android ${devtype} ${devnum};"	\
 	"boot_fit;"				\
 	"bootrkp;"				\
