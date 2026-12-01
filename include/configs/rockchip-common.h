@@ -193,7 +193,8 @@
 	"boot_android ${devtype} ${devnum};"	\
 	"boot_fit;"				\
 	"bootrkp;"				\
-	"run distro_bootcmd;"
+	"run distro_bootcmd;"			\
+	"recovery_last;"
 #endif
 
 #endif /* CONFIG_SPL_BUILD */

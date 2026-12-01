@@ -14,6 +14,9 @@ extern int rockchip_show_bmp(const char *bmp);
 #include <malloc.h>
 #include <part.h>
 #include <sysmem.h>
+#include <android_image.h>
+#include <asm/io.h>
+#include <asm/arch/boot_mode.h>
 
 #define SD_ANDROID_KERNEL	0x00400000UL	/* 2 MiB aligned: mainline arm64 Image has text_offset 0 */
 #define SD_ANDROID_FDT		0x0bf00000UL
@@ -118,6 +121,40 @@ static int do_emmc_android(cmd_tbl_t *cmdtp, int flag, int argc, char * const ar
 
 	return CMD_RET_SUCCESS;
 }
+
+/* extended-px6: last stage of the boot chain, reboot into the eMMC recovery (normal boot mode only) */
+static int do_recovery_last(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[])
+{
+	struct blk_desc *emmc = rockchip_get_bootdev();
+	int mode = rockchip_get_boot_mode();
+	disk_partition_t part;
+	char *buf;
+	int ok;
+
+	if (mode != BOOT_MODE_NORMAL && mode != BOOT_MODE_UNDEFINE)
+		return CMD_RET_SUCCESS;
+	if (!emmc || part_get_info_by_name(emmc, "recovery", &part) < 0)
+		return CMD_RET_SUCCESS;
+	buf = memalign(ARCH_DMA_MINALIGN, part.blksz);
+	if (!buf)
+		return CMD_RET_SUCCESS;
+	ok = blk_dread(emmc, part.start, 1, buf) == 1 &&
+	     !memcmp(buf, ANDR_BOOT_MAGIC, ANDR_BOOT_MAGIC_SIZE);
+	free(buf);
+	if (!ok) {
+		printf("recovery_last: no boot image in recovery\n");
+		return CMD_RET_SUCCESS;
+	}
+	printf("recovery_last: nothing booted, rebooting into recovery\n");
+	writel(BOOT_RECOVERY, (void *)CONFIG_ROCKCHIP_BOOT_MODE_REG);
+	do_reset(NULL, 0, 0, NULL);
+
+	return CMD_RET_SUCCESS;
+}
+
+U_BOOT_CMD(recovery_last, 1, 0, do_recovery_last,
+	   "reboot into the eMMC recovery if nothing else booted (normal boot mode only)",
+	   "");
 
 U_BOOT_CMD(emmc_android, 1, 0, do_emmc_android,
 	   "boot Android (boot + vendor_boot) from the eMMC like sd_android, normal boot mode only, returns on failure",
