@@ -170,6 +170,9 @@ int rockchip_get_boot_mode(void)
 	} else if (misc_require_recovery(bcb_offset, &recovery_msg)) {
 		printf("boot mode: recovery (misc)\n");
 		boot_mode[PM] = BOOT_MODE_RECOVERY;
+		/* extended-px6: a "reboot recovery" in the register is used up too, else the next start repeats it */
+		if (reg_boot_mode == BOOT_RECOVERY)
+			clear_boot_reg = 1;
 	} else {
 		switch (reg_boot_mode) {
 		case BOOT_NORMAL:
