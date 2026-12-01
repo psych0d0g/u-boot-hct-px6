@@ -54,7 +54,15 @@ u32 android_bcb_msg_sector_offset(void)
 	 * this is a compatibility according to android image 'os_version'.
 	 */
 #ifdef CONFIG_RKIMG_BOOTLOADER
-	return (android_image_major_version() >= ANDROID_Q_VER) ? 0x00 : 0x20;
+	/*
+	 * extended-px6: the Google position unless the boot image is known to be older than Android 10. An unreadable or
+	 * broken header (version 0) no longer moves the BCB to 16 KiB; Malaysk 11, Lineage and TWRP all write at 0.
+	 */
+	{
+		u32 v = android_image_major_version();
+
+		return (v && v < ANDROID_Q_VER) ? 0x20 : 0x00;
+	}
 #else
 	return 0x00;
 #endif

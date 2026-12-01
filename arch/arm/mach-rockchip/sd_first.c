@@ -84,9 +84,16 @@ static int own_android(struct blk_desc *sd, const char *what)
 	if (sd_android_emmc)
 		rockchip_set_bootdev(sd_android_emmc);
 	sd_android_emmc = NULL;
+	/* MEM_KERNEL at the address this attempt used (page size, lz4), else the next attempt finds it taken */
 	addr = env_get_ulong("android_addr_r", 16, 0);
-	if (addr == SD_ANDROID_KERNEL - 0x1000)	/* MEM_KERNEL, else boot_android from eMMC finds it taken */
+	for (i = 0; i < ARRAY_SIZE(sd_android_vars); i++)
+		if (!strcmp(sd_android_vars[i], "android_addr_r"))
+			break;
+	if (addr && (i == ARRAY_SIZE(sd_android_vars) || !save[i] || simple_strtoul(save[i], NULL, 16) != addr))
 		sysmem_free(addr);
+	/* lz4: the unpacked kernel was reserved as MEM_UNCOMP_KERNEL at kernel_addr_r */
+	if (addr > SD_ANDROID_KERNEL_C - 0x10000 && addr < SD_ANDROID_KERNEL_C)
+		sysmem_free(SD_ANDROID_KERNEL);
 	sysmem_free(SD_ANDROID_RAMDISK);		/* MEM_RAMDISK (error message if not allocated yet) */
 	env_set("sd_android", NULL);
 	for (i = 0; i < ARRAY_SIZE(sd_android_vars); i++) {
@@ -111,7 +118,7 @@ static int do_emmc_android(cmd_tbl_t *cmdtp, int flag, int argc, char * const ar
 {
 	int mode = rockchip_get_boot_mode();
 
-	if (mode != BOOT_MODE_NORMAL && mode != BOOT_MODE_UNDEFINE) {
+	if (mode == BOOT_MODE_RECOVERY) {
 		printf("emmc_android: boot mode %d, skipped\n", mode);
 		return CMD_RET_SUCCESS;
 	}
@@ -132,7 +139,7 @@ static int do_recovery_last(cmd_tbl_t *cmdtp, int flag, int argc, char * const a
 	char *buf;
 	int ok;
 
-	if (mode != BOOT_MODE_NORMAL && mode != BOOT_MODE_UNDEFINE)
+	if (mode == BOOT_MODE_RECOVERY)
 		return CMD_RET_SUCCESS;
 	if (!emmc || part_get_info_by_name(emmc, "recovery", &part) < 0)
 		return CMD_RET_SUCCESS;

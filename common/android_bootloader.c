@@ -1087,6 +1087,19 @@ int android_bootloader_boot_flow(struct blk_desc *dev_desc,
 		 */
 		break;	/* HCT: no fastboot from the BCB */
 	}
+	/*
+	 * extended-px6: a normal start of an image with vendor_boot (boot v3/v4) only goes through sd_android/emmc_android.
+	 * This path would take the DTB from "resource", check AVB against the old vbmeta and load an lz4 kernel to an
+	 * overlapping address; bootm then resets instead of returning, and the fallbacks (avboot, recovery_last) never run.
+	 */
+	if (!env_get("sd_android") && mode != ANDROID_BOOT_MODE_RECOVERY) {
+		disk_partition_t vb;
+
+		if (part_get_info_by_name(dev_desc, ANDROID_PARTITION_VENDOR_BOOT, &vb) >= 0) {
+			printf("boot_android: vendor_boot present, normal start only via emmc_android\n");
+			return -1;
+		}
+	}
 	/* extended-px6: rescue card, load its recovery image whatever the BCB says */
 	if (env_get("sd_rescue")) {
 		boot_partname = env_get("sd_rescue");
