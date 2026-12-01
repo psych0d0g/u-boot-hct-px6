@@ -1032,7 +1032,7 @@ int android_bootloader_boot_flow(struct blk_desc *dev_desc,
 	}
 
 	printf("ANDROID: reboot reason: \"%s\"\n", android_boot_mode_str(mode));
-	if (env_get("sd_android") && mode != ANDROID_BOOT_MODE_NORMAL) {
+	if (env_get("sd_android") && !env_get("sd_rescue") && mode != ANDROID_BOOT_MODE_NORMAL) {
 		printf("sd_first: BCB on SD asks for %s, no Android start from SD\n",
 		       android_boot_mode_str(mode));
 		if (mode == ANDROID_BOOT_MODE_RECOVERY)
@@ -1086,6 +1086,11 @@ int android_bootloader_boot_flow(struct blk_desc *dev_desc,
 		 * switching to another slot.
 		 */
 		break;	/* HCT: no fastboot from the BCB */
+	}
+	/* extended-px6: rescue card, load its recovery image whatever the BCB says */
+	if (env_get("sd_rescue")) {
+		boot_partname = env_get("sd_rescue");
+		mode_cmdline = NULL;
 	}
 
 #ifdef CONFIG_ANDROID_AVB

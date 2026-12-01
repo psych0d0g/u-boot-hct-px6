@@ -15,6 +15,7 @@ extern int rockchip_show_bmp(const char *bmp);
 #include <part.h>
 #include <sysmem.h>
 #include <android_image.h>
+#include <android_image.h>
 #include <asm/io.h>
 #include <asm/arch/boot_mode.h>
 
@@ -55,8 +56,8 @@ static int own_android(struct blk_desc *sd, const char *what)
 	ulong addr;
 	int i, ret;
 
-	if (!sd || part_get_info_by_name(sd, "boot", &part) < 0 ||
-	    part_get_info_by_name(sd, "vendor_boot", &part) < 0) {
+	if (!sd || (!env_get("sd_rescue") && (part_get_info_by_name(sd, "boot", &part) < 0 ||
+	    part_get_info_by_name(sd, "vendor_boot", &part) < 0))) {
 		printf("sd_first: no boot/vendor_boot on %s, no Android start\n", what);
 		return CMD_RET_SUCCESS;
 	}
@@ -158,6 +159,44 @@ U_BOOT_CMD(recovery_last, 1, 0, do_recovery_last,
 
 U_BOOT_CMD(emmc_android, 1, 0, do_emmc_android,
 	   "boot Android (boot + vendor_boot) from the eMMC like sd_android, normal boot mode only, returns on failure",
+	   "");
+
+/* extended-px6: rescue card, first step of the boot chain in every boot mode */
+#define SD_RESCUE_PART	"rescue"
+
+static int do_sd_rescue(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[])
+{
+	struct blk_desc *sd = blk_get_devnum_by_type(IF_TYPE_MMC, 1);
+	struct andr_img_hdr *hdr;
+	disk_partition_t part;
+	char *buf;
+	int ok;
+
+	if (!sd || part_get_info_by_name(sd, SD_RESCUE_PART, &part) < 0)
+		return CMD_RET_SUCCESS;
+	buf = memalign(ARCH_DMA_MINALIGN, part.blksz);
+	if (!buf)
+		return CMD_RET_SUCCESS;
+	hdr = (struct andr_img_hdr *)buf;
+	ok = blk_dread(sd, part.start, 1, buf) == 1 &&
+	     !memcmp(hdr->magic, ANDR_BOOT_MAGIC, ANDR_BOOT_MAGIC_SIZE) &&
+	     hdr->header_version < 3 && hdr->page_size >= 512;
+	free(buf);
+	if (!ok) {
+		printf("sd_rescue: partition %s without boot image v0-v2, ignored\n", SD_RESCUE_PART);
+		return CMD_RET_SUCCESS;
+	}
+
+	printf("sd_rescue: rescue card, recovery from SD\n");
+	env_set("sd_rescue", SD_RESCUE_PART);
+	own_android(sd, "SD (rescue)");
+	env_set("sd_rescue", NULL);
+
+	return CMD_RET_SUCCESS;
+}
+
+U_BOOT_CMD(sd_rescue, 1, 0, do_sd_rescue,
+	   "boot the recovery image in partition \"" SD_RESCUE_PART "\" of the SD card (rescue card), every boot mode",
 	   "");
 
 U_BOOT_CMD(sd_android, 1, 0, do_sd_android,

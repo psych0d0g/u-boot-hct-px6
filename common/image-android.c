@@ -367,6 +367,40 @@ static int sd_android_load_dtb(struct blk_desc *desc, struct andr_img_hdr *hdr)
 	return 0;
 }
 
+/* extended-px6: DTB of a v0-v2 image on the rescue card: dtb section (v2), else a plain DTB in second */
+static int sd_rescue_load_dtb(struct blk_desc *desc, struct andr_img_hdr *hdr)
+{
+	ulong pg = hdr->page_size, off, sec[2], len[2], cnt;
+	void *fdt = (void *)env_get_ulong("fdt_addr_r", 16, 0);
+	const char *name = env_get("sd_rescue");
+	disk_partition_t part;
+	int i;
+
+	if (!fdt || !pg || !name || part_get_info_by_name(desc, name, &part) < 0)
+		return -EINVAL;
+	off = pg + ALIGN(hdr->kernel_size, pg) + ALIGN(hdr->ramdisk_size, pg);
+	sec[1] = off;					/* second */
+	len[1] = hdr->second_size;
+	sec[0] = off + ALIGN(hdr->second_size, pg) +	/* dtb (v2) */
+		 (hdr->header_version >= 1 ? ALIGN(hdr->recovery_dtbo_size, pg) : 0);
+	len[0] = hdr->header_version == 2 ? hdr->dtb_size : 0;
+	for (i = 0; i < 2; i++) {
+		if (!len[i] || len[i] > SZ_1M || sec[i] % desc->blksz)
+			continue;
+		cnt = DIV_ROUND_UP(len[i], desc->blksz);
+		if (blk_dread(desc, part.start + sec[i] / desc->blksz, cnt, fdt) != cnt)
+			continue;
+		if (!fdt_check_header(fdt) && fdt_totalsize(fdt) <= len[i]) {
+			printf("sd_rescue: DTB from %s section, %u bytes at 0x%08lx\n",
+			       i ? "second" : "dtb", fdt_totalsize(fdt), (ulong)fdt);
+			return 0;
+		}
+	}
+	printf("sd_rescue: no DTB in the rescue image\n");
+
+	return -ENOENT;
+}
+
 static int image_load(img_t img, struct andr_img_hdr *hdr,
 		      ulong blkstart, void *ram_base,
 		      struct udevice *crypto)
@@ -526,6 +560,8 @@ static int image_load(img_t img, struct andr_img_hdr *hdr,
 		typesz = sizeof(hdr->dtb_size);
 		break;
 	case IMG_RK_DTB:
+		if (env_get("sd_rescue"))
+			return sd_rescue_load_dtb(desc, hdr);
 		if (env_get("sd_android"))
 			return sd_android_load_dtb(desc, hdr);
 #ifdef CONFIG_RKIMG_BOOTLOADER
