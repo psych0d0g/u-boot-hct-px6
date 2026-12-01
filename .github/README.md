@@ -30,7 +30,7 @@ Before anything else, post the sha256 of your `uboot` partition there
 |---|---|
 | `hct-px6-2023.05.30` (tag) | Reconstructed vendor U-Boot. Builds **byte-identical** to the shipped `uboot.img` (`U-Boot 2017.09 (May 30 2023 - 16:11:19 +0800)`, sha256 `1638e334…89b4`). |
 | `hct-px6` | Same as the tag. |
-| `extended-px6` (default) | Vendor U-Boot + SD card first (extlinux or Android `boot`/`vendor_boot`), recovery key fix, optional U-Boot log for Linux. Running on a real unit. |
+| `extended-px6` (default) | Vendor U-Boot + SD card first (extlinux or Android `boot`/`vendor_boot`), rescue card, Android `boot`/`vendor_boot` from eMMC, recovery as last resort, recovery key fix, optional U-Boot log for Linux. Running on a real unit. |
 
 Base: [rockchip-linux/u-boot](https://github.com/rockchip-linux/u-boot) `next-dev` at `3f6560547e` (2022-04-15),
 `rk3399_defconfig` + `CONFIG_OPTEE_ALWAYS_USE_SECURITY_PARTITION=y`, Linaro GCC 6.3.1 2017.05.
@@ -46,6 +46,23 @@ Everything HCT changed is in two commits on top; see [extended-px6/docs/reconstr
   * no card, or nothing bootable on it → stock Android from eMMC, exactly as before
   * Mute key held (recovery key), `reboot recovery`, recovery command in `misc`, fastboot hotkey → SD is skipped,
     the recovery on eMMC stays reachable
+* **Rescue card** (`sd_rescue`, first step, every boot mode): an SD card with a GPT partition named `rescue` that holds
+  an Android boot image v0–v2 (e.g. TWRP) is booted before anything else, even if `misc` on eMMC asks for recovery
+  or the boot mode register says otherwise. Pull the card to leave it. loader/fastboot/Rockusb stay reachable.
+* **Android `boot`/`vendor_boot` from eMMC** (`emmc_android`): the same Android start as `sd_android`, from the eMMC,
+  for ROMs with boot image header v3/v4 installed on eMMC. Without `boot` and `vendor_boot` on eMMC (stock firmware)
+  it returns at once and the stock path follows. Skipped only in recovery mode. The stock `boot_android` path refuses a
+  normal start of an eMMC with `vendor_boot` (it would load such images wrongly and end in a reset loop).
+* **`androidboot.boot_devices`** is set by U-Boot for its own Android starts (SD `fe320000.mmc`, eMMC `fe330000.mmc`);
+  a value in the `vendor_boot` bootconfig is commented out. One ROM image works from card and eMMC.
+* **Recovery as last resort** (`recovery_last`): if nothing in the boot chain started, U-Boot reboots into the eMMC
+  recovery (only if it holds an Android boot image; not in recovery mode, so no loop).
+* **Interrupted recovery commands on the card**: a BCB in the card's `misc` with recovery arguments (`--…`, e.g. an
+  interrupted `--update_package`) leads to the eMMC recovery instead of booting the ROM.
+* **BCB position**: offset 0 of `misc` (Google) unless the boot image is known to be older than Android 10; an unreadable
+  header no longer moves it to 16 KiB.
+* **Boot mode register**: a `reboot recovery` value in the PMU-GRF is cleared also when the recovery was started by a
+  BCB in `misc` (the stock U-Boot left it set, so the next plain reboot went into recovery again).
 * **Recovery key fix.** The Mute key (recovery key) always starts the recovery and never the Rockusb download mode
   (in a car there is usually something on USB, so the stock U-Boot ended in a black screen waiting for a PC). It also
   reboots once into recovery mode, so the recovery gets its own DTB; the stock U-Boot started the recovery kernel with
@@ -68,7 +85,12 @@ Tested on an AVIN Avant 4 (RK3399, HCT board, MCU MTCH, Malaysk PX6 Android 11):
 * `extended-px6` (release `extended-px6-2026.11.30`, flashed): cold boot (power removed) and warm reboot start Android
   (`boot`/`vendor_boot`) or extlinux from the SD card; without a card the stock Android starts as before; Mute and
   `reboot recovery` start the recovery on eMMC; `reboot,watchdog` skips the SD card
-* not verified: LZ4-compressed kernel from SD, boot logo from SD (the U-Boot logo is never visible on this unit)
+* rescue card, `emmc_android`, `recovery_last`, BCB fixes (flashed 2026-12-01): rescue card starts TWRP from the card
+  on a cold boot and with a recovery command pending in eMMC `misc`; Android from SD with an LZ4 kernel and
+  `androidboot.boot_devices` set by U-Boot; on stock eMMC `emmc_android` returns and `recovery_last` starts the eMMC
+  recovery (kexec test)
+* not verified yet: Android start from eMMC via `emmc_android`, recovery arguments in the card's BCB, clearing of the
+  boot mode register after `recovery (misc)`, boot logo from SD (the U-Boot logo is never visible on this unit)
 
 Other HCT PX6 units of the same generation very likely use the same `uboot.img` (the Malaysk package ships one image
 for all PX6 units), but this is only verified on one device. Compare the sha256 of your `uboot` partition first.

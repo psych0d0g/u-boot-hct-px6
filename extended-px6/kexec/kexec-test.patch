@@ -85,12 +85,14 @@ diff -urN a/drivers/video/drm/rockchip_display.c b/drivers/video/drm/rockchip_di
 diff -urN a/include/configs/rockchip-common.h b/include/configs/rockchip-common.h
 --- a/include/configs/rockchip-common.h
 +++ b/include/configs/rockchip-common.h
-@@ -188,7 +188,9 @@
+@@ -188,9 +188,11 @@
  	"boot_fit;"
  #else
  #define RKIMG_BOOTCOMMAND			\
 +	"echo kexec-test: start; mmc list; part list mmc 1; "	\
+ 	"sd_rescue;"				\
  	"sd_first;"				\
+ 	"emmc_android;"				\
 +	"echo kexec-test: sd_first returned, reset; reset;"	\
  	"boot_android ${devtype} ${devnum};"	\
  	"boot_fit;"				\

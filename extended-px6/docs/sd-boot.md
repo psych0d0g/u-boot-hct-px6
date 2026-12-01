@@ -3,8 +3,15 @@
 ## Boot flow
 
 ```
-bootcmd=sd_first;boot_android ${devtype} ${devnum};boot_fit;bootrkp;run distro_bootcmd;
+bootcmd=sd_rescue;sd_first;emmc_android;boot_android ${devtype} ${devnum};boot_fit;bootrkp;run distro_bootcmd;recovery_last;
 ```
+
+1. `sd_rescue`: rescue card (every boot mode, see below).
+2. `sd_first`: SD card (normal boot only).
+3. `emmc_android`: Android `boot`/`vendor_boot` from eMMC (every mode except recovery).
+4. `boot_android`: the stock Android path (stock firmware, recovery). Refuses a normal start of an eMMC with `vendor_boot`.
+5. `boot_fit`, `bootrkp`, `distro_bootcmd`: unchanged stock fallbacks.
+6. `recovery_last`: nothing started → reboot into the eMMC recovery.
 
 `sd_first` runs `sd_boot` only if `rockchip_get_boot_mode()` reports **NORMAL** or **UNDEFINE**. UNDEFINE is what a
 cold boot after power removal reports (no reboot reason in the PMU-GRF); HCT's own code treats it as normal too.
@@ -43,6 +50,48 @@ Used when the card has GPT partitions named `boot` and `vendor_boot`.
 | LZ4 kernel (compressed) | `0x06000000`, up to `0x08300000` |
 | DTB | `0x0bf00000` |
 | vendor ramdisk + ramdisk + bootconfig | `0x0c000000` |
+
+## Rescue card (`sd_rescue`)
+
+First command of `bootcmd`, in **every** boot mode (normal, recovery from key/register/`misc`, watchdog, panic).
+loader, fastboot and Rockusb are handled before `bootcmd` and stay reachable.
+
+* Marker: a GPT partition named `rescue` on the SD card. It must start with an Android boot image, header v0–v2
+  (e.g. TWRP). Anything else is logged and ignored.
+* The image is booted like `sd_android` (no AVB, OP-TEE or attestation). The DTB comes from the image itself: the
+  `dtb` section (header v2), otherwise a plain DTB in the `second` section. A BCB on the card is not evaluated.
+* With the card inserted every boot ends in the rescue recovery; pull the card to leave it.
+
+## Android from eMMC (`emmc_android`)
+
+Same as `sd_android`, from the boot device (eMMC): GPT partitions `boot` (header v3/v4) and `vendor_boot`, DTB from
+`vendor_boot`, LZ4 kernel, BCB from `misc` of the eMMC at offset 0. Runs in every boot mode except recovery (also after
+`reboot,watchdog` or a panic, so the installed ROM starts and not a fallback). Without `boot` and `vendor_boot` it
+returns at once. If it fails, `boot_android` does not try the same images (it would take the DTB from `resource`,
+check AVB and unpack an LZ4 kernel over itself); the chain continues and ends in `recovery_last`.
+
+## `androidboot.boot_devices`
+
+`sd_android`/`sd_rescue` and `emmc_android` set `androidboot.boot_devices` in the bootconfig (`fe320000.mmc` for the
+card, `fe330000.mmc` for the eMMC), so `/dev/block/by-name` points at the device the ROM was started from. A
+`androidboot.boot_devices` line in the `vendor_boot` bootconfig is commented out (`#`, same size).
+
+## Recovery as last resort (`recovery_last`)
+
+Last command of `bootcmd`. If it is reached outside recovery mode and the eMMC `recovery` partition starts with an
+Android boot image, U-Boot writes the `reboot recovery` value (`0x5242c303`) into the PMU-GRF and resets; the second
+pass starts the recovery with its own DTB. In recovery mode it does nothing, so there is no loop.
+
+## Recovery commands
+
+* BCB position: offset 0 of `misc`, or 16 KiB only if the boot image is known to be older than Android 10. A broken
+  or unreadable header no longer selects 16 KiB.
+* A BCB `boot-recovery` in the card's `misc` **with arguments** (a line starting with `--`, e.g. an interrupted
+  `--update_package` or `--wipe_data`) reboots into the eMMC recovery (if it holds an Android boot image) instead of
+  falling back to extlinux. Without arguments (plain `reboot recovery` of a ROM on the card) the extlinux path follows
+  as before.
+* When the recovery mode comes from a BCB in `misc`, a `reboot recovery` value in the boot mode register is cleared as
+  well. The stock U-Boot kept it, and the next reboot without a reason (e.g. `adb reboot`) went into recovery again.
 
 ## Boot logo from the SD card
 
