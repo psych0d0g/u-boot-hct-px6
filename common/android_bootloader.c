@@ -28,6 +28,9 @@
 #include <bidram.h>
 #include <console.h>
 #include <sysmem.h>
+#include <command.h>
+#include <asm/io.h>
+#include <asm/arch/boot_mode.h>
 
 DECLARE_GLOBAL_DATA_PTR;
 
@@ -947,6 +950,51 @@ int android_image_load_by_partname(struct blk_desc *dev_desc,
 	return 0;
 }
 
+/*
+ * extended-px6: a recovery command with arguments in the SD card's BCB
+ * (update package, wipe) must survive a power cut: after a cold boot the
+ * boot mode register no longer says recovery. Reboot with the "reboot
+ * recovery" register value (the kernel DTB is chosen in board_init(), so
+ * the recovery cannot be started from here). A BCB without arguments, as
+ * written by "reboot recovery", keeps the extlinux fallback.
+ */
+extern struct blk_desc *sd_android_emmc;
+
+static void sd_bcb_recovery_redirect(struct blk_desc *sd,
+				     const disk_partition_t *misc)
+{
+	struct android_bootloader_message bcb;
+	disk_partition_t part;
+	char *buf;
+	int ok;
+
+	if (android_bootloader_message_load(sd, misc, &bcb) < 0)
+		return;
+	bcb.recovery[sizeof(bcb.recovery) - 1] = '\0';
+	if (strncmp(bcb.recovery, "--", 2) && !strstr(bcb.recovery, "\n--"))
+		return;
+
+	if (!sd_android_emmc ||
+	    part_get_info_by_name(sd_android_emmc, "recovery", &part) < 0) {
+		printf("sd_first: BCB on SD has arguments, no eMMC recovery\n");
+		return;
+	}
+	buf = memalign(ARCH_DMA_MINALIGN, part.blksz);
+	if (!buf)
+		return;
+	ok = blk_dread(sd_android_emmc, part.start, 1, buf) == 1 &&
+	     !memcmp(buf, ANDR_BOOT_MAGIC, ANDR_BOOT_MAGIC_SIZE);
+	free(buf);
+	if (!ok) {
+		printf("sd_first: BCB on SD has arguments, eMMC recovery has no boot image\n");
+		return;
+	}
+
+	printf("sd_first: BCB on SD has arguments, rebooting into recovery\n");
+	writel(BOOT_RECOVERY, (void *)CONFIG_ROCKCHIP_BOOT_MODE_REG);
+	do_reset(NULL, 0, 0, NULL);
+}
+
 int android_bootloader_boot_flow(struct blk_desc *dev_desc,
 				 unsigned long load_address)
 {
@@ -987,6 +1035,8 @@ int android_bootloader_boot_flow(struct blk_desc *dev_desc,
 	if (env_get("sd_android") && mode != ANDROID_BOOT_MODE_NORMAL) {
 		printf("sd_first: BCB on SD asks for %s, no Android start from SD\n",
 		       android_boot_mode_str(mode));
+		if (mode == ANDROID_BOOT_MODE_RECOVERY)
+			sd_bcb_recovery_redirect(dev_desc, &misc_part_info);
 		return -1;
 	}
 #ifdef CONFIG_ANDROID_AB
